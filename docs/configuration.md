@@ -23,12 +23,16 @@ When the same setting is available through multiple sources, cc-tools applies th
 
 ## Validation
 
-Controls timeout and cooldown for the `cc-tools validate` command, which runs lint and test commands in parallel.
+Controls the `cc-tools validate` command, which runs lint and test commands in parallel: its timeout and cooldown, whether it runs at all, and which directory prefixes it skips.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `validate.timeout` | int | `60` | Validation timeout in seconds |
 | `validate.cooldown` | int | `5` | Cooldown between validation runs in seconds |
+| `validate.enabled` | bool | `true` | When `false`, `cc-tools validate` exits 0 at once and runs nothing |
+| `validate.skip_prefixes` | list | (empty) | Directories under which lint and test are always skipped, with no per-directory `skip` entry. Set as a comma-separated list; a leading `~` means your home directory |
+
+A prefix covers the directory itself and everything below it, matched by path segment, so `~/git/worktrees` does not cover `~/git/worktrees-old`. Paths are compared as written, without resolving symlinks. Removing a directory's own skip entry with `unskip` does not override a prefix that covers it; remove the prefix instead.
 
 **Environment variable overrides:**
 
@@ -36,6 +40,7 @@ Controls timeout and cooldown for the `cc-tools validate` command, which runs li
 |----------|-----------|
 | `CC_TOOLS_HOOKS_VALIDATE_TIMEOUT_SECONDS` | `validate.timeout` |
 | `CC_TOOLS_HOOKS_VALIDATE_COOLDOWN_SECONDS` | `validate.cooldown` |
+| `CC_TOOLS_HOOKS_VALIDATE` | `validate.enabled` (`0`/`false`/`off` or `1`/`true`/`on`) |
 
 ## Notifications
 

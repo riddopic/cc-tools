@@ -127,6 +127,7 @@ cc-tools skip lint
 cc-tools skip list
 cc-tools skip status   # Effective skips here, including ones inherited from a parent directory
 cc-tools skip nudges   # Silence advisory nudges for unattended sessions here
+cc-tools skip prune    # Remove entries for directories that no longer exist
 
 # Manage MCP servers
 cc-tools mcp list
@@ -149,11 +150,11 @@ cc-tools config set validate.timeout 120      # Change a value
 cc-tools config reset validate.timeout        # Reset to default
 ```
 
-Configuration covers 12 groups with 32 keys total:
+Configuration covers 12 groups with 34 keys total:
 
 | Group | Keys | Controls |
 |-------|------|----------|
-| `validate.*` | 2 | Timeout and cooldown for lint/test runs |
+| `validate.*` | 4 | Timeout, cooldown, on/off switch and skip prefixes for lint/test runs |
 | `notifications.*` | 1 | ntfy.sh push notification topic |
 | `compact.*` | 1 | Context size that triggers a `/compact` suggestion |
 | `notify.*` | 6 | Quiet hours, audio, and desktop notifications |

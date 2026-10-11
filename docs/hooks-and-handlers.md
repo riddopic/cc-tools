@@ -169,7 +169,7 @@ These run when Claude Code sends a notification.
 Here is the validation sequence:
 
 1. Reads PostToolUse event JSON from stdin.
-2. Extracts the file path from the tool input and checks whether the file should be skipped (via the skip registry or file-type filters).
+2. Extracts the file path from the tool input and checks whether the file should be skipped (via the skip registry, a `validate.skip_prefixes` prefix, or file-type filters). If validation is turned off by `validate.enabled` or `CC_TOOLS_HOOKS_VALIDATE`, it exits 0 before reading the input.
 3. Finds the project root by walking up the directory tree.
 4. Acquires a per-project lock with a configurable cooldown to avoid redundant back-to-back runs.
 5. Discovers lint and test commands for the project by inspecting Taskfile, Makefile, package.json, and other build system files.
@@ -182,6 +182,7 @@ Configuration is resolved with this precedence: environment variables > config f
 |---------|------|---------------------|
 | Timeout (seconds) | `--timeout`, `-t` | `CC_TOOLS_HOOKS_VALIDATE_TIMEOUT_SECONDS` |
 | Cooldown (seconds) | `--cooldown`, `-c` | `CC_TOOLS_HOOKS_VALIDATE_COOLDOWN_SECONDS` |
+| Enabled | — | `CC_TOOLS_HOOKS_VALIDATE` (`off` to disable, `on` to force) |
 | Background priority | — | `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY` (`0` to disable) |
 
 ## Configuring Hooks in Claude Code

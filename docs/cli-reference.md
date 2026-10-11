@@ -67,6 +67,7 @@ cc-tools validate [flags]
 | --- | --- |
 | `CC_TOOLS_HOOKS_VALIDATE_TIMEOUT_SECONDS` | Override the timeout value |
 | `CC_TOOLS_HOOKS_VALIDATE_COOLDOWN_SECONDS` | Override the cooldown value |
+| `CC_TOOLS_HOOKS_VALIDATE` | Set to `0`, `false` or `off` to make `validate` exit 0 without running anything, or `1`, `true` or `on` to run it even when `validate.enabled` is `false` |
 | `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY` | Set to `0`, `false` or `off` to run lint and test commands at normal priority |
 
 ### Configuration Precedence
@@ -344,11 +345,23 @@ cc-tools skip list
 
 #### skip status
 
-Show the skip status (active or skipped) for linting, testing and nudges in the current directory, including skips inherited from a parent directory.
+Show the skip status (active or skipped) for linting, testing and nudges in the current directory, including skips inherited from a parent directory and skips applied by a `validate.skip_prefixes` prefix (reported as `skipped by prefix <dir>`).
 
 ```
 cc-tools skip status
 ```
+
+#### skip prune
+
+Remove registry entries whose directory no longer exists, such as deleted worktrees. An entry is removed only when its directory is reported missing; entries that exist or cannot be checked are kept. Every write by `skip` or `unskip` also prunes missing entries, so running `prune` by hand is only needed to clean up without changing a skip.
+
+```
+cc-tools skip prune [--dry-run]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--dry-run` | `false` | List the entries that would be removed without changing the registry |
 
 ### Examples
 
@@ -364,6 +377,13 @@ cc-tools skip status
 
 # See all directories with skip rules
 cc-tools skip list
+
+# Skip lint and test under every agent worktree, with no per-directory step
+cc-tools config set validate.skip_prefixes "~/git/worktrees/"
+
+# Preview, then remove entries for deleted directories
+cc-tools skip prune --dry-run
+cc-tools skip prune
 ```
 
 ---
