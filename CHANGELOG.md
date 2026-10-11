@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-10-11
+
+### Added
+
+- `validate.skip_prefixes` config key: a list of directories under which `cc-tools validate` skips lint and test, with no per-directory `skip` entry. Set it as a comma-separated list, such as `cc-tools config set validate.skip_prefixes "~/git/worktrees/"`; a leading `~` means your home directory. A prefix covers the directory and everything below it, matched by path segment. `skip status` reports these as `skipped by prefix <dir>`. A directory's own `unskip` cannot override a prefix, so `unskip` warns when a prefix still applies
+- An off switch for validation: the `validate.enabled` config key (default `true`) and the `CC_TOOLS_HOOKS_VALIDATE` environment variable, which takes precedence (`0`/`false`/`off` disables, `1`/`true`/`on` enables). When off, `cc-tools validate` exits 0 without reading its input or running anything
+- `cc-tools skip prune [--dry-run]` removes skip registry entries whose directory no longer exists, such as deleted worktrees. Every `skip` and `unskip` write now prunes the same way, under the registry lock, so the registry no longer grows without bound. An entry is removed only when its directory is definitely missing
+
+### Other
+
+- Documented skip prefixes, the validate switch and `skip prune` in the README, configuration, CLI and hooks references
+
 ## [0.1.13] - 2026-10-11
 
 ### Changed
@@ -340,7 +352,8 @@ Initial release of cc-tools, a CLI companion for Claude Code.
 - Mockery v3.5 mock generation for all interfaces
 - Architecture design docs and implementation plans
 
-[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/riddopic/cc-tools/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/riddopic/cc-tools/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/riddopic/cc-tools/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/riddopic/cc-tools/compare/v0.1.10...v0.1.11
