@@ -67,6 +67,7 @@ cc-tools validate [flags]
 | --- | --- |
 | `CC_TOOLS_HOOKS_VALIDATE_TIMEOUT_SECONDS` | Override the timeout value |
 | `CC_TOOLS_HOOKS_VALIDATE_COOLDOWN_SECONDS` | Override the cooldown value |
+| `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY` | Set to `0`, `false` or `off` to run lint and test commands at normal priority |
 
 ### Configuration Precedence
 
@@ -290,6 +291,8 @@ cc-tools config reset
 ## skip
 
 Configure per-directory skip rules for linting, testing and advisory nudges. Skips apply to the current working directory and everything beneath it, up to the repository root. `cc-tools validate` respects the lint and test skips; `cc-tools hook` respects the nudges skip.
+
+Skips are stored in `~/.config/cc-tools/skip-registry.json`. Writes hold a lock on `skip-registry.json.lock`, so many processes can add skips at once without losing entries. After writing, each `skip` subcommand reads the registry back and exits non-zero if its entry is missing.
 
 ### Synopsis
 

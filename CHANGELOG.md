@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-10-11
+
+### Changed
+
+- Lint and test commands started by `cc-tools validate` now run at background priority: under `taskpolicy -c utility` on macOS and `nice -n 10` on other Unix systems. When many agents validate at once, their test runs no longer compete with foreground work at full priority. Set `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY=0` (or `false`/`off`) to opt out. Commands run at normal priority when neither tool is on `PATH`
+
+### Fixed
+
+- Skip registrations could be lost when several `cc-tools` processes wrote the skip registry at once. A `skip all` could print success and exit 0 while leaving no entry, so the validate hook kept running tests in that directory. Registry writes now hold an exclusive lock on `skip-registry.json.lock`, re-read the file under the lock, merge the change, and replace the file through a per-process temp file
+- The `skip` subcommands now read the registry back after writing and exit non-zero if the requested entry is missing, instead of reporting success
+
 ## [0.1.12] - 2026-10-06
 
 ### Added
@@ -329,7 +340,8 @@ Initial release of cc-tools, a CLI companion for Claude Code.
 - Mockery v3.5 mock generation for all interfaces
 - Architecture design docs and implementation plans
 
-[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/riddopic/cc-tools/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/riddopic/cc-tools/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/riddopic/cc-tools/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/riddopic/cc-tools/compare/v0.1.9...v0.1.10

@@ -173,7 +173,7 @@ Here is the validation sequence:
 3. Finds the project root by walking up the directory tree.
 4. Acquires a per-project lock with a configurable cooldown to avoid redundant back-to-back runs.
 5. Discovers lint and test commands for the project by inspecting Taskfile, Makefile, package.json, and other build system files.
-6. Runs lint and test commands in parallel with a configurable timeout.
+6. Runs lint and test commands in parallel with a configurable timeout. They start at background priority, under `taskpolicy -c utility` on macOS and `nice -n 10` on other Unix systems, so many agents validating at once don't starve foreground work. Set `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY=0` to run them at normal priority.
 7. Returns exit code 0 with no output if both pass or no command was found. If either fails, it returns exit code 2 with a plain-text message per failing command: the command to rerun, followed by its output with ANSI codes stripped, trimmed to the first 20 and last 40 lines and capped at 3,000 characters.
 
 Configuration is resolved with this precedence: environment variables > config file > command-line flags.
@@ -182,6 +182,7 @@ Configuration is resolved with this precedence: environment variables > config f
 |---------|------|---------------------|
 | Timeout (seconds) | `--timeout`, `-t` | `CC_TOOLS_HOOKS_VALIDATE_TIMEOUT_SECONDS` |
 | Cooldown (seconds) | `--cooldown`, `-c` | `CC_TOOLS_HOOKS_VALIDATE_COOLDOWN_SECONDS` |
+| Background priority | — | `CC_TOOLS_HOOKS_VALIDATE_LOW_PRIORITY` (`0` to disable) |
 
 ## Configuring Hooks in Claude Code
 
