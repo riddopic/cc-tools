@@ -18,6 +18,9 @@ type JSONRegistry struct {
 	storage Storage
 	cache   RegistryData
 	loaded  bool
+	// pruneExists, when set, drops entries whose directory is missing on
+	// every write. See PruneOnWrite.
+	pruneExists func(string) bool
 }
 
 // NewRegistry creates a new registry with the given storage backend.
@@ -27,6 +30,8 @@ func NewRegistry(storage Storage) *JSONRegistry {
 		storage: storage,
 		cache:   make(RegistryData),
 		loaded:  false,
+
+		pruneExists: nil,
 	}
 }
 
@@ -193,6 +198,8 @@ func (r *JSONRegistry) mutate(ctx context.Context, fn func(RegistryData) (bool, 
 		r.mu.Lock()
 		defer r.mu.Unlock()
 
+		fn = r.withPrune(fn)
+
 		data, err := updater.Update(ctx, fn)
 		if err != nil {
 			return fmt.Errorf("update registry: %w", err)
@@ -209,6 +216,7 @@ func (r *JSONRegistry) mutate(ctx context.Context, fn func(RegistryData) (bool, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	fn = r.withPrune(fn)
 	working := cloneRegistryData(r.cache)
 	changed, err := fn(working)
 	if err != nil || !changed {
