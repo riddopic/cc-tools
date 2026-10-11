@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/riddopic/cc-tools/internal/hookcmd"
 	"github.com/riddopic/cc-tools/internal/shared"
@@ -54,7 +56,7 @@ func ValidateWithSkipCheck(
 		Stdout:  stdout,
 		Stderr:  stderr,
 		FS:      defaults.FS,
-		Runner:  defaults.Runner,
+		Runner:  WithBackgroundPriority(defaults.Runner, os.Getenv, runtime.GOOS),
 		Process: defaults.Process,
 		Clock:   defaults.Clock,
 	}
