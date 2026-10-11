@@ -3,6 +3,7 @@ package skipregistry_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -18,9 +19,10 @@ func TestJSONStorageSaveUsesInterfaceMethods(t *testing.T) {
 	mockFS := mocks.NewMockRegistryFS(t)
 	storage := skipregistry.NewJSONStorage(mockFS, "/tmp/test-registry.json")
 
+	tempFile := fmt.Sprintf("/tmp/test-registry.json.%d.tmp", os.Getpid())
 	mockFS.EXPECT().MkdirAll("/tmp", mock.Anything).Return(nil).Once()
-	mockFS.EXPECT().WriteFile("/tmp/test-registry.json.tmp", mock.Anything, mock.Anything).Return(nil).Once()
-	mockFS.EXPECT().Rename("/tmp/test-registry.json.tmp", "/tmp/test-registry.json").Return(nil).Once()
+	mockFS.EXPECT().WriteFile(tempFile, mock.Anything, mock.Anything).Return(nil).Once()
+	mockFS.EXPECT().Rename(tempFile, "/tmp/test-registry.json").Return(nil).Once()
 
 	err := storage.Save(context.Background(), skipregistry.RegistryData{})
 	require.NoError(t, err)
@@ -150,4 +152,70 @@ func TestJSONStorage_Load_ValidDataContent(t *testing.T) {
 func TestDefaultStorage_ReturnsNonNil(t *testing.T) {
 	storage := skipregistry.DefaultStorage()
 	assert.NotNil(t, storage)
+}
+
+func TestJSONStorage_Update(t *testing.T) {
+	errBoom := errors.New("boom")
+	tempFile := fmt.Sprintf("/tmp/test-registry.json.%d.tmp", os.Getpid())
+
+	tests := []struct {
+		name       string
+		setupMocks func(*mocks.MockRegistryFS)
+		fn         func(skipregistry.RegistryData) (bool, error)
+		want       skipregistry.RegistryData
+		wantErr    error
+	}{
+		{
+			name: "missing file starts empty and writes change",
+			setupMocks: func(m *mocks.MockRegistryFS) {
+				m.EXPECT().MkdirAll("/tmp", mock.Anything).Return(nil).Once()
+				m.EXPECT().ReadFile("/tmp/test-registry.json").Return(nil, os.ErrNotExist).Once()
+				m.EXPECT().WriteFile(tempFile, mock.Anything, mock.Anything).Return(nil).Once()
+				m.EXPECT().Rename(tempFile, "/tmp/test-registry.json").Return(nil).Once()
+			},
+			fn: func(data skipregistry.RegistryData) (bool, error) {
+				data["/a"] = []string{"lint"}
+				return true, nil
+			},
+			want:    skipregistry.RegistryData{"/a": {"lint"}},
+			wantErr: nil,
+		},
+		{
+			name: "unchanged data is not written",
+			setupMocks: func(m *mocks.MockRegistryFS) {
+				m.EXPECT().MkdirAll("/tmp", mock.Anything).Return(nil).Once()
+				m.EXPECT().ReadFile("/tmp/test-registry.json").Return([]byte(`{"/b":["test"]}`), nil).Once()
+			},
+			fn:      func(_ skipregistry.RegistryData) (bool, error) { return false, nil },
+			want:    skipregistry.RegistryData{"/b": {"test"}},
+			wantErr: nil,
+		},
+		{
+			name: "fn error aborts without writing",
+			setupMocks: func(m *mocks.MockRegistryFS) {
+				m.EXPECT().MkdirAll("/tmp", mock.Anything).Return(nil).Once()
+				m.EXPECT().ReadFile("/tmp/test-registry.json").Return([]byte(`{}`), nil).Once()
+			},
+			fn:      func(_ skipregistry.RegistryData) (bool, error) { return true, errBoom },
+			want:    nil,
+			wantErr: errBoom,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockFS := mocks.NewMockRegistryFS(t)
+			tt.setupMocks(mockFS)
+			storage := skipregistry.NewJSONStorage(mockFS, "/tmp/test-registry.json")
+
+			got, err := storage.Update(context.Background(), tt.fn)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

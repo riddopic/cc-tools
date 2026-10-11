@@ -145,56 +145,9 @@ func (r *JSONRegistry) AddSkip(ctx context.Context, dir DirectoryPath, skipType 
 		return fmt.Errorf("%w: %w", ErrInvalidPath, err)
 	}
 
-	if err := r.ensureLoaded(ctx); err != nil {
-		return err
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	// Get current types for the directory
-	currentTypes, exists := r.cache[dir.String()]
-	var skipTypes []SkipType
-	if exists {
-		normalizedTypes, err := normalizeSkipTypes(currentTypes)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrRegistryCorrupted, err)
-		}
-		skipTypes = normalizedTypes
-	}
-
-	// Expand the skip type if it's "all"
-	typesToAdd := ExpandSkipType(skipType)
-
-	// Add new types if not already present
-	modified := false
-	for _, typeToAdd := range typesToAdd {
-		if !containsSkipType(skipTypes, typeToAdd) {
-			skipTypes = append(skipTypes, typeToAdd)
-			modified = true
-		}
-	}
-
-	if !modified {
-		// Nothing to add, already exists
-		return nil
-	}
-
-	// Update cache
-	r.cache[dir.String()] = skipTypesToStrings(skipTypes)
-
-	// Save to storage
-	if saveErr := r.storage.Save(ctx, r.cache); saveErr != nil {
-		// Revert cache on save failure
-		if exists {
-			r.cache[dir.String()] = currentTypes
-		} else {
-			delete(r.cache, dir.String())
-		}
-		return fmt.Errorf("save registry: %w", saveErr)
-	}
-
-	return nil
+	return r.mutate(ctx, func(data RegistryData) (bool, error) {
+		return addSkipTypes(data, dir.String(), ExpandSkipType(skipType))
+	})
 }
 
 // RemoveSkip removes a skip type from a directory.
@@ -203,57 +156,9 @@ func (r *JSONRegistry) RemoveSkip(ctx context.Context, dir DirectoryPath, skipTy
 		return fmt.Errorf("%w: %w", ErrInvalidPath, err)
 	}
 
-	if err := r.ensureLoaded(ctx); err != nil {
-		return err
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	// Get current types for the directory
-	currentTypes, exists := r.cache[dir.String()]
-	if !exists {
-		// Nothing to remove
-		return nil
-	}
-
-	skipTypes, err := normalizeSkipTypes(currentTypes)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrRegistryCorrupted, err)
-	}
-
-	// Expand the skip type if it's "all"
-	typesToRemove := ExpandSkipType(skipType)
-
-	// Remove specified types
-	modified := false
-	for _, typeToRemove := range typesToRemove {
-		if containsSkipType(skipTypes, typeToRemove) {
-			skipTypes = removeSkipType(skipTypes, typeToRemove)
-			modified = true
-		}
-	}
-
-	if !modified {
-		// Nothing was removed
-		return nil
-	}
-
-	// Update or remove from cache
-	if len(skipTypes) == 0 {
-		delete(r.cache, dir.String())
-	} else {
-		r.cache[dir.String()] = skipTypesToStrings(skipTypes)
-	}
-
-	// Save to storage
-	if saveErr := r.storage.Save(ctx, r.cache); saveErr != nil {
-		// Revert cache on save failure
-		r.cache[dir.String()] = currentTypes
-		return fmt.Errorf("save registry: %w", saveErr)
-	}
-
-	return nil
+	return r.mutate(ctx, func(data RegistryData) (bool, error) {
+		return removeSkipTypes(data, dir.String(), ExpandSkipType(skipType))
+	})
 }
 
 // Clear removes all skip configurations for a directory.
@@ -262,6 +167,41 @@ func (r *JSONRegistry) Clear(ctx context.Context, dir DirectoryPath) error {
 		return fmt.Errorf("%w: %w", ErrInvalidPath, err)
 	}
 
+	return r.mutate(ctx, func(data RegistryData) (bool, error) {
+		if _, exists := data[dir.String()]; !exists {
+			return false, nil
+		}
+		delete(data, dir.String())
+		return true, nil
+	})
+}
+
+// Reload discards the cached registry so the next read comes from storage.
+func (r *JSONRegistry) Reload(ctx context.Context) error {
+	r.mu.Lock()
+	r.loaded = false
+	r.mu.Unlock()
+	return r.ensureLoaded(ctx)
+}
+
+// mutate applies fn to the registry and persists the result. Storage that
+// implements Updater re-reads and writes under a cross-process lock, so
+// concurrent cc-tools processes cannot drop each other's entries. Other
+// storage falls back to modifying a copy of the cache and saving it.
+func (r *JSONRegistry) mutate(ctx context.Context, fn func(RegistryData) (bool, error)) error {
+	if updater, ok := r.storage.(Updater); ok {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		data, err := updater.Update(ctx, fn)
+		if err != nil {
+			return fmt.Errorf("update registry: %w", err)
+		}
+		r.cache = data
+		r.loaded = true
+		return nil
+	}
+
 	if err := r.ensureLoaded(ctx); err != nil {
 		return err
 	}
@@ -269,24 +209,79 @@ func (r *JSONRegistry) Clear(ctx context.Context, dir DirectoryPath) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Check if directory exists in cache
-	currentTypes, exists := r.cache[dir.String()]
-	if !exists {
-		// Nothing to clear
-		return nil
+	working := cloneRegistryData(r.cache)
+	changed, err := fn(working)
+	if err != nil || !changed {
+		return err
 	}
 
-	// Remove from cache
-	delete(r.cache, dir.String())
-
-	// Save to storage
-	if saveErr := r.storage.Save(ctx, r.cache); saveErr != nil {
-		// Revert cache on save failure
-		r.cache[dir.String()] = currentTypes
+	if saveErr := r.storage.Save(ctx, working); saveErr != nil {
 		return fmt.Errorf("save registry: %w", saveErr)
 	}
-
+	r.cache = working
 	return nil
+}
+
+// addSkipTypes adds types to the entry for key, reporting whether any were new.
+func addSkipTypes(data RegistryData, key string, types []SkipType) (bool, error) {
+	skipTypes, err := normalizeSkipTypes(data[key])
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrRegistryCorrupted, err)
+	}
+
+	modified := false
+	for _, typeToAdd := range types {
+		if !containsSkipType(skipTypes, typeToAdd) {
+			skipTypes = append(skipTypes, typeToAdd)
+			modified = true
+		}
+	}
+
+	if modified {
+		data[key] = skipTypesToStrings(skipTypes)
+	}
+	return modified, nil
+}
+
+// removeSkipTypes removes types from the entry for key, dropping the entry once
+// it is empty, and reports whether anything was removed.
+func removeSkipTypes(data RegistryData, key string, types []SkipType) (bool, error) {
+	current, exists := data[key]
+	if !exists {
+		return false, nil
+	}
+
+	skipTypes, err := normalizeSkipTypes(current)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrRegistryCorrupted, err)
+	}
+
+	modified := false
+	for _, typeToRemove := range types {
+		if containsSkipType(skipTypes, typeToRemove) {
+			skipTypes = removeSkipType(skipTypes, typeToRemove)
+			modified = true
+		}
+	}
+
+	if !modified {
+		return false, nil
+	}
+	if len(skipTypes) == 0 {
+		delete(data, key)
+	} else {
+		data[key] = skipTypesToStrings(skipTypes)
+	}
+	return true, nil
+}
+
+// cloneRegistryData returns a deep copy of data.
+func cloneRegistryData(data RegistryData) RegistryData {
+	clone := make(RegistryData, len(data))
+	for key, types := range data {
+		clone[key] = append([]string(nil), types...)
+	}
+	return clone
 }
 
 // Helper function to get the registry file path.

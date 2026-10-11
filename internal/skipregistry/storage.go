@@ -17,6 +17,12 @@ type JSONStorage struct {
 	filePath string
 }
 
+// Compile-time interface checks.
+var (
+	_ Storage = (*JSONStorage)(nil)
+	_ Updater = (*JSONStorage)(nil)
+)
+
 // NewJSONStorage creates a new JSON storage backend.
 func NewJSONStorage(fs shared.RegistryFS, filePath string) *JSONStorage {
 	return &JSONStorage{
@@ -55,15 +61,79 @@ func (s *JSONStorage) Load(_ context.Context) (RegistryData, error) {
 	return registry, nil
 }
 
-// Save atomically writes the registry to the JSON file.
+// Save atomically writes the registry to the JSON file while holding the
+// registry lock.
 func (s *JSONStorage) Save(_ context.Context, data RegistryData) error {
-	// Ensure directory exists
+	return s.withLock(func() error {
+		return s.write(data)
+	})
+}
+
+// Update applies fn to the registry while holding the registry lock. The file
+// is re-read under the lock, so entries other processes wrote since this one
+// last loaded are merged instead of overwritten. fn reports whether it changed
+// the data; unchanged data is not written. Update returns the registry as it
+// stands on disk afterwards.
+func (s *JSONStorage) Update(
+	ctx context.Context,
+	fn func(RegistryData) (bool, error),
+) (RegistryData, error) {
+	var result RegistryData
+	err := s.withLock(func() error {
+		data, loadErr := s.Load(ctx)
+		if errors.Is(loadErr, ErrNotFound) {
+			data, loadErr = make(RegistryData), nil
+		}
+		if loadErr != nil {
+			return loadErr
+		}
+
+		changed, fnErr := fn(data)
+		if fnErr != nil {
+			return fnErr
+		}
+		if changed {
+			if writeErr := s.write(data); writeErr != nil {
+				return writeErr
+			}
+		}
+
+		result = data
+		return nil
+	})
+	return result, err
+}
+
+// withLock runs fn while holding an exclusive lock on a sibling .lock file.
+// The lock is skipped when the filesystem cannot provide one.
+func (s *JSONStorage) withLock(fn func() error) error {
 	dir := filepath.Dir(s.filePath)
 	const dirPerm = 0o755
 	if err := s.fs.MkdirAll(dir, os.FileMode(dirPerm)); err != nil {
 		return fmt.Errorf("create registry directory: %w", err)
 	}
 
+	locker, ok := s.fs.(shared.FileLocker)
+	if !ok {
+		return fn()
+	}
+
+	unlock, err := locker.Lock(s.filePath + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock registry: %w", err)
+	}
+
+	fnErr := fn()
+	if unlockErr := unlock(); unlockErr != nil && fnErr == nil {
+		return fmt.Errorf("unlock registry: %w", unlockErr)
+	}
+	return fnErr
+}
+
+// write replaces the registry file by writing a temp file and renaming it over
+// the original. The temp name carries the PID so writers that do not take the
+// lock, such as older binaries, never share a temp file.
+func (s *JSONStorage) write(data RegistryData) error {
 	// Marshal to JSON with indentation for readability
 	jsonData, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
@@ -73,8 +143,7 @@ func (s *JSONStorage) Save(_ context.Context, data RegistryData) error {
 	// Add newline at end for better text file formatting
 	jsonData = append(jsonData, '\n')
 
-	// Write atomically by writing to temp file and moving
-	tempFile := s.filePath + ".tmp"
+	tempFile := fmt.Sprintf("%s.%d.tmp", s.filePath, os.Getpid())
 	const filePerm = 0o644
 	if writeErr := s.fs.WriteFile(tempFile, jsonData, os.FileMode(filePerm)); writeErr != nil {
 		return fmt.Errorf("write temp registry file: %w", writeErr)

@@ -33,6 +33,13 @@ type Storage interface {
 	Save(ctx context.Context, data RegistryData) error
 }
 
+// Updater is implemented by storage that can apply a read-modify-write cycle
+// atomically with respect to other processes. fn mutates the freshly loaded
+// data in place and reports whether it changed anything.
+type Updater interface {
+	Update(ctx context.Context, fn func(RegistryData) (bool, error)) (RegistryData, error)
+}
+
 // Registry combines all registry operations.
 type Registry interface {
 	Reader
