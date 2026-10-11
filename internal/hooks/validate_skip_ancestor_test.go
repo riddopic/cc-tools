@@ -87,10 +87,32 @@ func TestSkippedTypesForFile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := skipregistry.NewRegistry(&mockSkipStorage{data: tt.data, err: tt.storageErr})
 
-			skipLint, skipTest := hooks.SkippedTypesForTest(context.Background(), registry, fileDir, root)
+			skipLint, skipTest := hooks.SkippedTypesForTest(context.Background(), registry, fileDir, root, nil)
 
 			assert.Equal(t, tt.wantLint, skipLint, "skip lint")
 			assert.Equal(t, tt.wantTest, skipTest, "skip test")
 		})
 	}
+}
+
+func TestSkippedTypesForFile_Prefix(t *testing.T) {
+	const (
+		prefix  = "/home/me/git/worktrees"
+		root    = prefix + "/xfer-1330"
+		fileDir = root + "/internal/pkg"
+	)
+	registry := skipregistry.NewRegistry(&mockSkipStorage{data: skipregistry.RegistryData{}, err: nil})
+
+	skipLint, skipTest := hooks.SkippedTypesForTest(
+		context.Background(), registry, fileDir, root, []skipregistry.DirectoryPath{prefix},
+	)
+	assert.True(t, skipLint, "skip lint")
+	assert.True(t, skipTest, "skip test")
+
+	skipLint, skipTest = hooks.SkippedTypesForTest(
+		context.Background(), registry, "/home/me/git/xfer/internal", "/home/me/git/xfer",
+		[]skipregistry.DirectoryPath{prefix},
+	)
+	assert.False(t, skipLint, "outside the prefix lint runs")
+	assert.False(t, skipTest, "outside the prefix test runs")
 }

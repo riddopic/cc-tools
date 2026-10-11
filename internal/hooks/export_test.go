@@ -275,7 +275,7 @@ func CheckSkipsFromInputForTest(
 	debug bool,
 	stderr io.Writer,
 ) (bool, bool) {
-	return checkSkipsFromInput(ctx, input, debug, stderr)
+	return checkSkipsFromInput(ctx, input, debug, stderr, nil)
 }
 
 // SkippedTypesForTest exposes skippedTypes for external test packages.
@@ -283,8 +283,9 @@ func SkippedTypesForTest(
 	ctx context.Context,
 	reader skipregistry.Reader,
 	fileDir, root string,
+	prefixes []skipregistry.DirectoryPath,
 ) (bool, bool) {
-	return skippedTypes(ctx, reader, fileDir, root)
+	return skippedTypes(ctx, reader, fileDir, root, prefixes)
 }
 
 // SetCleanupOnExit sets the cleanupOnExit field on a LockManager for testing.

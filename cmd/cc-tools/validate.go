@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/riddopic/cc-tools/internal/config"
 	"github.com/riddopic/cc-tools/internal/hooks"
+	"github.com/riddopic/cc-tools/internal/skipregistry"
 )
 
 func newValidateCmd() *cobra.Command {
@@ -25,10 +28,17 @@ func newValidateCmd() *cobra.Command {
 		Example: `  echo '{"tool_input":{"file_path":"main.go"}}' | cc-tools validate
   cc-tools validate --timeout 120`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg := loadConfigOrDefaults(cmd.Context())
+			if !validationEnabled(cfg, os.Getenv) {
+				if os.Getenv("CLAUDE_HOOKS_DEBUG") == "1" {
+					_, _ = fmt.Fprintln(os.Stderr, "Validation disabled, exiting")
+				}
+				return nil
+			}
 			timeout, cooldown = resolveValidateConfig(
 				defaults, timeout, cooldown,
 			)
-			return runValidate(cmd, timeout, cooldown)
+			return runValidate(cmd, timeout, cooldown, configuredSkipPrefixes(cfg))
 		},
 	}
 
@@ -68,7 +78,25 @@ func resolveValidateConfig(defaults *config.Values, timeout, cooldown int) (int,
 	return timeout, cooldown
 }
 
-func runValidate(cmd *cobra.Command, timeout, cooldown int) error {
+// envValidateEnabled switches validation on or off, taking precedence over
+// the validate.enabled config key.
+const envValidateEnabled = "CC_TOOLS_HOOKS_VALIDATE"
+
+// validationEnabled reports whether `cc-tools validate` should run. The
+// CC_TOOLS_HOOKS_VALIDATE variable wins when set to a recognised value: 0,
+// false or off disables; 1, true or on enables. Otherwise validate.enabled
+// decides.
+func validationEnabled(cfg *config.Values, getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv(envValidateEnabled))) {
+	case "0", "false", "off":
+		return false
+	case "1", "true", "on":
+		return true
+	}
+	return cfg.Validate.Enabled
+}
+
+func runValidate(cmd *cobra.Command, timeout, cooldown int, skipPrefixes []skipregistry.DirectoryPath) error {
 	debug := os.Getenv("CLAUDE_HOOKS_DEBUG") == "1"
 
 	var stdinData []byte
@@ -84,6 +112,7 @@ func runValidate(cmd *cobra.Command, timeout, cooldown int) error {
 		debug,
 		timeout,
 		cooldown,
+		skipPrefixes,
 	)
 
 	if exitCode != 0 {

@@ -153,3 +153,45 @@ func TestResolveValidateConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestValidationEnabled(t *testing.T) {
+	tests := []struct {
+		name      string
+		configOn  bool
+		env       string
+		wantValid bool
+	}{
+		{name: "default config is on", configOn: true, env: "", wantValid: true},
+		{name: "config off", configOn: false, env: "", wantValid: false},
+		{name: "env off wins over config on", configOn: true, env: "off", wantValid: false},
+		{name: "env 0 disables", configOn: true, env: "0", wantValid: false},
+		{name: "env FALSE disables", configOn: true, env: " FALSE ", wantValid: false},
+		{name: "env on wins over config off", configOn: false, env: "on", wantValid: true},
+		{name: "env 1 enables", configOn: false, env: "1", wantValid: true},
+		{name: "unrecognised env defers to config", configOn: false, env: "maybe", wantValid: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.GetDefaultConfig()
+			cfg.Validate.Enabled = tt.configOn
+			getenv := func(key string) string {
+				if key == envValidateEnabled {
+					return tt.env
+				}
+				return ""
+			}
+			assert.Equal(t, tt.wantValid, validationEnabled(cfg, getenv))
+		})
+	}
+}
+
+func TestValidateCmd_DisabledExitsWithoutRunning(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(envValidateEnabled, "off")
+
+	cmd := newValidateCmd()
+	cmd.SetArgs([]string{})
+
+	require.NoError(t, cmd.Execute())
+}

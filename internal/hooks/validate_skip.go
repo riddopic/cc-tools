@@ -15,8 +15,8 @@ import (
 )
 
 // ValidateWithSkipCheck parses stdinData into a hookcmd.HookInput, checks the
-// skip registry, and runs validation. This is the main entry point for both
-// cc-tools validate and cc-tools-validate binaries.
+// skip registry and skipPrefixes, and runs validation. This is the main entry
+// point for both cc-tools validate and cc-tools-validate binaries.
 func ValidateWithSkipCheck(
 	ctx context.Context,
 	stdinData []byte,
@@ -25,6 +25,7 @@ func ValidateWithSkipCheck(
 	debug bool,
 	timeoutSecs int,
 	cooldownSecs int,
+	skipPrefixes []skipregistry.DirectoryPath,
 ) int {
 	// Parse stdin into HookInput
 	input, err := hookcmd.ParseInput(bytes.NewReader(stdinData))
@@ -34,7 +35,7 @@ func ValidateWithSkipCheck(
 	}
 
 	// Check if directory should be skipped
-	skipLint, skipTest := checkSkipsFromInput(ctx, input, debug, stderr)
+	skipLint, skipTest := checkSkipsFromInput(ctx, input, debug, stderr, skipPrefixes)
 
 	// If both are skipped, exit silently
 	if skipLint && skipTest {
@@ -65,7 +66,13 @@ func ValidateWithSkipCheck(
 }
 
 // checkSkipsFromInput checks the skip registry using the parsed HookInput.
-func checkSkipsFromInput(ctx context.Context, input *hookcmd.HookInput, debug bool, stderr io.Writer) (bool, bool) {
+func checkSkipsFromInput(
+	ctx context.Context,
+	input *hookcmd.HookInput,
+	debug bool,
+	stderr io.Writer,
+	skipPrefixes []skipregistry.DirectoryPath,
+) (bool, bool) {
 	if input == nil {
 		return false, false
 	}
@@ -100,7 +107,7 @@ func checkSkipsFromInput(ctx context.Context, input *hookcmd.HookInput, debug bo
 	}
 
 	registry := skipregistry.NewRegistry(skipregistry.DefaultStorage())
-	skipLint, skipTest := skippedTypes(ctx, registry, fileDir, projectRoot)
+	skipLint, skipTest := skippedTypes(ctx, registry, fileDir, projectRoot, skipPrefixes)
 
 	if debug {
 		_, _ = fmt.Fprintf(stderr, "File: %s\n", filePath)
@@ -118,10 +125,17 @@ func checkSkipsFromInput(ctx context.Context, input *hookcmd.HookInput, debug bo
 
 // skippedTypes reports which validations are skipped for files in fileDir,
 // using the same resolution `cc-tools skip status` reports: a skip registered
-// on fileDir or on any ancestor up to and including root applies.
-func skippedTypes(ctx context.Context, reader skipregistry.Reader, fileDir, root string) (bool, bool) {
+// on fileDir or on any ancestor up to and including root applies, as does
+// any of prefixes that fileDir lies under.
+func skippedTypes(
+	ctx context.Context,
+	reader skipregistry.Reader,
+	fileDir, root string,
+	prefixes []skipregistry.DirectoryPath,
+) (bool, bool) {
 	skips := skipregistry.Effective(
 		ctx, reader, skipregistry.DirectoryPath(fileDir), skipregistry.DirectoryPath(root),
 	)
+	skips.ApplyPrefixes(skipregistry.DirectoryPath(fileDir), prefixes)
 	return skips.Lint.Skipped, skips.Test.Skipped
 }

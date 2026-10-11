@@ -79,7 +79,7 @@ func TestValidateWithSkipCheck_RealIntegration(t *testing.T) {
 			exitCode := hooks.ValidateWithSkipCheck(
 				context.Background(),
 				inputJSON, &stdout, &stderr,
-				tt.debug, 5, 0,
+				tt.debug, 5, 0, nil,
 			)
 
 			assertExitCode(t, exitCode, tt.wantExitCode)
@@ -209,7 +209,7 @@ func TestValidateWithSkipCheck_ErrorHandling(t *testing.T) {
 			exitCode := hooks.ValidateWithSkipCheck(
 				context.Background(),
 				tt.stdinData, &stdout, &stderr,
-				false, 1, 0,
+				false, 1, 0, nil,
 			)
 
 			assertExitCode(t, exitCode, tt.wantExitCode)
