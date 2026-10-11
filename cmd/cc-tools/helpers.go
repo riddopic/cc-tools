@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/riddopic/cc-tools/internal/config"
@@ -22,7 +23,27 @@ func newTerminal() *output.Terminal {
 }
 
 func newSkipRegistry() *skipregistry.JSONRegistry {
-	return skipregistry.NewRegistry(skipregistry.DefaultStorage())
+	registry := skipregistry.NewRegistry(skipregistry.DefaultStorage())
+	// Drop entries for deleted directories, such as removed worktrees, on
+	// every write so the registry does not grow without bound.
+	registry.PruneOnWrite(skipregistry.DirExists)
+	return registry
+}
+
+// loadConfigOrDefaults returns the user's configuration, or the defaults when
+// it cannot be read.
+func loadConfigOrDefaults(ctx context.Context) *config.Values {
+	cfg, err := config.NewManager().GetConfig(ctx)
+	if err != nil || cfg == nil {
+		return config.GetDefaultConfig()
+	}
+	return cfg
+}
+
+// configuredSkipPrefixes returns validate.skip_prefixes as absolute paths.
+func configuredSkipPrefixes(cfg *config.Values) []skipregistry.DirectoryPath {
+	home, _ := os.UserHomeDir()
+	return skipregistry.ExpandPrefixes(cfg.Validate.SkipPrefixes, home)
 }
 
 func newConfigManager() *config.Manager {

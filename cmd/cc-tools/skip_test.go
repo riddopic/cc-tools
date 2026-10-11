@@ -150,7 +150,7 @@ func TestRemoveSkip(t *testing.T) {
 
 			// Then remove it.
 			out, stdout := newSkipTestTerminal(t)
-			err := removeSkip(ctx, out, registry, tt.removeType)
+			err := removeSkip(ctx, out, registry, tt.removeType, nil)
 			require.NoError(t, err)
 			assert.Contains(t, stdout.String(), tt.wantSubstr)
 		})
@@ -171,7 +171,7 @@ func TestClearSkips(t *testing.T) {
 
 	// Clear all skips.
 	out, stdout := newSkipTestTerminal(t)
-	err := clearSkips(ctx, out, registry)
+	err := clearSkips(ctx, out, registry, nil)
 	require.NoError(t, err)
 	assert.Contains(t, stdout.String(), "All skips removed")
 
@@ -241,7 +241,7 @@ func TestShowStatus(t *testing.T) {
 		out, stdout := newSkipTestTerminal(t)
 		ctx := context.Background()
 
-		err := showStatus(ctx, out, registry)
+		err := showStatus(ctx, out, registry, nil)
 		require.NoError(t, err)
 		assert.Contains(t, stdout.String(), "No skips configured")
 	})
@@ -259,7 +259,7 @@ func TestShowStatus(t *testing.T) {
 		require.NoError(t, addSkip(ctx, addOut, registry, skipregistry.SkipTypeLint))
 
 		out, stdout := newSkipTestTerminal(t)
-		err := showStatus(ctx, out, registry)
+		err := showStatus(ctx, out, registry, nil)
 		require.NoError(t, err)
 
 		outputStr := stdout.String()
@@ -279,7 +279,7 @@ func TestShowStatus(t *testing.T) {
 		require.NoError(t, addSkip(ctx, addOut, registry, skipregistry.SkipTypeNudges))
 
 		out, stdout := newSkipTestTerminal(t)
-		require.NoError(t, showStatus(ctx, out, registry))
+		require.NoError(t, showStatus(ctx, out, registry, nil))
 
 		outputStr := stdout.String()
 		assert.NotContains(t, outputStr, "No skips configured")
@@ -305,7 +305,7 @@ func TestShowStatus(t *testing.T) {
 
 		t.Chdir(nested)
 		out, stdout := newSkipTestTerminal(t)
-		require.NoError(t, showStatus(ctx, out, registry))
+		require.NoError(t, showStatus(ctx, out, registry, nil))
 
 		outputStr := stdout.String()
 		assert.NotContains(t, outputStr, "No skips configured")
@@ -433,4 +433,76 @@ func TestAddSkip_FailsWhenEntryNotPersisted(t *testing.T) {
 
 	require.ErrorIs(t, err, errSkipNotPersisted)
 	assert.NotContains(t, stdout.String(), "will be skipped")
+}
+
+// prefixAboveCwd returns the parent of the current directory, resolved the way
+// os.Getwd reports it, for use as a skip prefix.
+func prefixAboveCwd(t *testing.T) skipregistry.DirectoryPath {
+	t.Helper()
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	return skipregistry.DirectoryPath(filepath.Dir(cwd))
+}
+
+func TestShowStatus_SkippedByPrefix(t *testing.T) {
+	t.Chdir(t.TempDir())
+	prefix := prefixAboveCwd(t)
+	registry := skipregistry.NewRegistry(newTestMockStorage())
+	out, stdout := newSkipTestTerminal(t)
+
+	require.NoError(t, showStatus(context.Background(), out, registry, []skipregistry.DirectoryPath{prefix}))
+
+	outputStr := stdout.String()
+	assert.Regexp(t, `Linting\s+│ SKIPPED`, outputStr)
+	assert.Regexp(t, `Testing\s+│ SKIPPED`, outputStr)
+	assert.Regexp(t, `Nudges\s+│ Active`, outputStr)
+	assert.Contains(t, outputStr, "Linting: skipped by prefix "+prefix.String())
+	assert.Contains(t, outputStr, "Testing: skipped by prefix "+prefix.String())
+}
+
+func TestUnskip_WarnsWhenPrefixStillApplies(t *testing.T) {
+	t.Chdir(t.TempDir())
+	prefixes := []skipregistry.DirectoryPath{prefixAboveCwd(t)}
+	registry := skipregistry.NewRegistry(newTestMockStorage())
+	ctx := context.Background()
+
+	addOut, _ := newSkipTestTerminal(t)
+	require.NoError(t, addSkip(ctx, addOut, registry, skipregistry.SkipTypeAll))
+
+	out, stdout := newSkipTestTerminal(t)
+	require.NoError(t, clearSkips(ctx, out, registry, prefixes))
+	assert.Contains(t, stdout.String(), "still skipped by prefix "+prefixes[0].String())
+
+	out, stdout = newSkipTestTerminal(t)
+	require.NoError(t, removeSkip(ctx, out, registry, skipregistry.SkipTypeLint, prefixes))
+	assert.Contains(t, stdout.String(), "still skipped by prefix")
+
+	out, stdout = newSkipTestTerminal(t)
+	require.NoError(t, removeSkip(ctx, out, registry, skipregistry.SkipTypeNudges, prefixes))
+	assert.NotContains(t, stdout.String(), "still skipped by prefix", "prefixes do not cover nudges")
+}
+
+func TestPruneSkips(t *testing.T) {
+	ctx := context.Background()
+	live := t.TempDir()
+	gone := filepath.Join(t.TempDir(), "deleted-worktree")
+
+	storage := newTestMockStorage()
+	storage.data = skipregistry.RegistryData{live: {"lint"}, gone: {"lint", "test"}}
+	registry := skipregistry.NewRegistry(storage)
+
+	out, stdout := newSkipTestTerminal(t)
+	require.NoError(t, pruneSkips(ctx, out, registry, true))
+	assert.Contains(t, stdout.String(), gone)
+	assert.Contains(t, stdout.String(), "Would remove 1")
+	assert.Len(t, storage.data, 2, "dry run leaves the registry alone")
+
+	out, stdout = newSkipTestTerminal(t)
+	require.NoError(t, pruneSkips(ctx, out, registry, false))
+	assert.Contains(t, stdout.String(), "Removed 1")
+	assert.Equal(t, skipregistry.RegistryData{live: {"lint"}}, storage.data)
+
+	out, stdout = newSkipTestTerminal(t)
+	require.NoError(t, pruneSkips(ctx, out, registry, false))
+	assert.Contains(t, stdout.String(), "No entries to prune")
 }

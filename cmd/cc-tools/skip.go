@@ -38,6 +38,7 @@ func newSkipCmd() *cobra.Command {
 		newSkipNudgesCmd(),
 		newSkipListCmd(),
 		newSkipStatusCmd(),
+		newSkipPruneCmd(),
 	)
 	return cmd
 }
@@ -55,7 +56,8 @@ func newUnskipCmd() *cobra.Command {
 	)
 	// Default behavior when called without subcommand: clear all skips.
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
-		return clearSkips(context.Background(), newTerminal(), newSkipRegistry())
+		ctx := context.Background()
+		return clearSkips(ctx, newTerminal(), newSkipRegistry(), skipPrefixes(ctx))
 	}
 	return cmd
 }
@@ -121,9 +123,31 @@ func newSkipStatusCmd() *cobra.Command {
 		Short:   "Show skip status for the current directory",
 		Example: "  cc-tools skip status",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return showStatus(context.Background(), newTerminal(), newSkipRegistry())
+			ctx := context.Background()
+			return showStatus(ctx, newTerminal(), newSkipRegistry(), skipPrefixes(ctx))
 		},
 	}
+}
+
+func newSkipPruneCmd() *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Remove skip entries for directories that no longer exist",
+		Long: "Remove skip registry entries whose directory no longer exists, such as deleted worktrees. " +
+			"Entries whose directory exists, or cannot be checked, are kept.",
+		Example: "  cc-tools skip prune --dry-run\n  cc-tools skip prune",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return pruneSkips(context.Background(), newTerminal(), newSkipRegistry(), dryRun)
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list entries that would be removed, without changing the registry")
+	return cmd
+}
+
+// skipPrefixes returns the configured validate.skip_prefixes.
+func skipPrefixes(ctx context.Context) []skipregistry.DirectoryPath {
+	return configuredSkipPrefixes(loadConfigOrDefaults(ctx))
 }
 
 func newUnskipLintCmd() *cobra.Command {
@@ -132,7 +156,8 @@ func newUnskipLintCmd() *cobra.Command {
 		Short:   "Remove skip for linting in the current directory",
 		Example: "  cc-tools unskip lint",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return removeSkip(context.Background(), newTerminal(), newSkipRegistry(), skipregistry.SkipTypeLint)
+			ctx := context.Background()
+			return removeSkip(ctx, newTerminal(), newSkipRegistry(), skipregistry.SkipTypeLint, skipPrefixes(ctx))
 		},
 	}
 }
@@ -143,7 +168,8 @@ func newUnskipTestCmd() *cobra.Command {
 		Short:   "Remove skip for testing in the current directory",
 		Example: "  cc-tools unskip test",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return removeSkip(context.Background(), newTerminal(), newSkipRegistry(), skipregistry.SkipTypeTest)
+			ctx := context.Background()
+			return removeSkip(ctx, newTerminal(), newSkipRegistry(), skipregistry.SkipTypeTest, skipPrefixes(ctx))
 		},
 	}
 }
@@ -154,7 +180,8 @@ func newUnskipAllCmd() *cobra.Command {
 		Short:   "Remove all skips for the current directory",
 		Example: "  cc-tools unskip all",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return clearSkips(context.Background(), newTerminal(), newSkipRegistry())
+			ctx := context.Background()
+			return clearSkips(ctx, newTerminal(), newSkipRegistry(), skipPrefixes(ctx))
 		},
 	}
 }
@@ -165,7 +192,8 @@ func newUnskipNudgesCmd() *cobra.Command {
 		Short:   "Restore advisory hook nudges in the current directory",
 		Example: "  cc-tools unskip nudges",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return removeSkip(context.Background(), newTerminal(), newSkipRegistry(), skipregistry.SkipTypeNudges)
+			ctx := context.Background()
+			return removeSkip(ctx, newTerminal(), newSkipRegistry(), skipregistry.SkipTypeNudges, skipPrefixes(ctx))
 		},
 	}
 }
@@ -236,6 +264,7 @@ func removeSkip(
 	out *output.Terminal,
 	registry skipregistry.Registry,
 	skipType skipregistry.SkipType,
+	prefixes []skipregistry.DirectoryPath,
 ) error {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -257,13 +286,30 @@ func removeSkip(
 		// This case won't occur as we expand SkipTypeAll earlier
 	}
 
+	if skipType != skipregistry.SkipTypeNudges {
+		warnPrefixStillSkips(out, dir, prefixes)
+	}
 	return nil
+}
+
+// warnPrefixStillSkips tells the user when a skip prefix keeps lint and test
+// skipped in dir after its own entry was removed. A directory entry cannot
+// override a prefix; the prefix has to be removed from validate.skip_prefixes.
+func warnPrefixStillSkips(out *output.Terminal, dir string, prefixes []skipregistry.DirectoryPath) {
+	prefix, ok := skipregistry.MatchPrefix(skipregistry.DirectoryPath(dir), prefixes)
+	if !ok {
+		return
+	}
+	_ = out.Warning(
+		"Linting and testing are still skipped by prefix %s (validate.skip_prefixes)", prefix,
+	)
 }
 
 func clearSkips(
 	ctx context.Context,
 	out *output.Terminal,
 	registry skipregistry.Registry,
+	prefixes []skipregistry.DirectoryPath,
 ) error {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -275,6 +321,34 @@ func clearSkips(
 	}
 
 	_ = out.Success("✓ All skips removed from %s", dir)
+	warnPrefixStillSkips(out, dir, prefixes)
+	return nil
+}
+
+func pruneSkips(
+	ctx context.Context,
+	out *output.Terminal,
+	registry *skipregistry.JSONRegistry,
+	dryRun bool,
+) error {
+	removed, err := registry.Prune(ctx, skipregistry.DirExists, dryRun)
+	if err != nil {
+		return fmt.Errorf("prune skips: %w", err)
+	}
+
+	if len(removed) == 0 {
+		_ = out.Info("No entries to prune")
+		return nil
+	}
+
+	for _, path := range removed {
+		_ = out.Info("  %s", path)
+	}
+	if dryRun {
+		_ = out.Info("Would remove %d entries for directories that no longer exist", len(removed))
+		return nil
+	}
+	_ = out.Success("✓ Removed %d entries for directories that no longer exist", len(removed))
 	return nil
 }
 
@@ -323,6 +397,7 @@ func showStatus(
 	ctx context.Context,
 	out *output.Terminal,
 	registry skipregistry.Registry,
+	prefixes []skipregistry.DirectoryPath,
 ) error {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -340,6 +415,7 @@ func showStatus(
 	skips := skipregistry.Effective(
 		ctx, registry, skipregistry.DirectoryPath(dir), skipregistry.DirectoryPath(root),
 	)
+	skips.ApplyPrefixes(skipregistry.DirectoryPath(dir), prefixes)
 	if !skips.Lint.Skipped && !skips.Test.Skipped && !skips.Nudges.Skipped {
 		_ = out.Info("No skips configured for %s", dir)
 		return nil
@@ -355,9 +431,9 @@ func showStatus(
 
 	_ = out.Info("Skip status for %s:", dir)
 	_ = out.Write(table.Render())
-	writeDecisionSource(out, "Linting", skips.Lint, dir)
-	writeDecisionSource(out, "Testing", skips.Test, dir)
-	writeDecisionSource(out, "Nudges", skips.Nudges, dir)
+	writeDecisionSource(out, "Linting", skips.Lint, dir, prefixes)
+	writeDecisionSource(out, "Testing", skips.Test, dir, prefixes)
+	writeDecisionSource(out, "Nudges", skips.Nudges, dir, prefixes)
 
 	return nil
 }
@@ -370,12 +446,21 @@ func decisionStatus(decision skipregistry.Decision) string {
 	return "Active"
 }
 
-// writeDecisionSource names the registry entry behind a skipped validation, so
-// a skip inherited from a parent directory is distinguishable from one set here.
-func writeDecisionSource(out *output.Terminal, label string, decision skipregistry.Decision, dir string) {
+// writeDecisionSource names the registry entry or prefix behind a skipped
+// validation, so a skip inherited from a parent directory or applied by a
+// configured prefix is distinguishable from one set here.
+func writeDecisionSource(
+	out *output.Terminal,
+	label string,
+	decision skipregistry.Decision,
+	dir string,
+	prefixes []skipregistry.DirectoryPath,
+) {
 	switch {
 	case !decision.Skipped:
 		return
+	case slices.Contains(prefixes, decision.Source):
+		_ = out.Info("%s: skipped by prefix %s", label, decision.Source)
 	case decision.Source.String() == dir:
 		_ = out.Info("%s: set on this directory", label)
 	default:
