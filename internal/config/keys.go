@@ -6,6 +6,8 @@ import "strconv"
 const (
 	keyValidateTimeout        = "validate.timeout"
 	keyValidateCooldown       = "validate.cooldown"
+	keyValidateEnabled        = "validate.enabled"
+	keyValidateSkipPrefixes   = "validate.skip_prefixes"
 	keyNotificationsNtfyTopic = "notifications.ntfy_topic"
 
 	keyCompactContextTokens = "compact.context_tokens"
@@ -51,6 +53,7 @@ const (
 const (
 	defaultValidateTimeout  = 60
 	defaultValidateCooldown = 5
+	defaultValidateEnabled  = true
 
 	defaultCompactContextTokens = 150000
 
@@ -100,6 +103,9 @@ func GetDefaultConfig() *Values {
 		Validate: ValidateValues{
 			Timeout:  defaultValidateTimeout,
 			Cooldown: defaultValidateCooldown,
+			Enabled:  defaultValidateEnabled,
+			// No prefixes by default: every directory is validated unless skipped.
+			SkipPrefixes: nil,
 		},
 		Notifications: NotificationsValues{
 			NtfyTopic: "",
@@ -213,6 +219,8 @@ func allKeys() []string {
 	return []string{
 		keyValidateTimeout,
 		keyValidateCooldown,
+		keyValidateEnabled,
+		keyValidateSkipPrefixes,
 		keyNotificationsNtfyTopic,
 		keyCompactContextTokens,
 		keyNotifyQuietHoursEnabled,

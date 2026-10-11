@@ -1,6 +1,9 @@
 package config
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // Values represents the concrete configuration structure.
 type Values struct {
@@ -27,6 +30,11 @@ type NotificationsValues struct {
 type ValidateValues struct {
 	Timeout  int `json:"timeout"`
 	Cooldown int `json:"cooldown"`
+	// Enabled turns `cc-tools validate` off entirely when false.
+	Enabled bool `json:"enabled"`
+	// SkipPrefixes lists directories under which lint and test are skipped
+	// without per-directory registration. A leading ~ means the home directory.
+	SkipPrefixes []string `json:"skip_prefixes"`
 }
 
 // CompactValues represents compact context reminder settings.
@@ -131,6 +139,28 @@ func convertValidateFromMap(v *ValidateValues, mapConfig map[string]any) {
 	if cooldown, cooldownOk := section["cooldown"].(float64); cooldownOk {
 		v.Cooldown = int(cooldown)
 	}
+	if enabled, enabledOk := section["enabled"].(bool); enabledOk {
+		v.Enabled = enabled
+	}
+	if prefixes, prefixesOk := section["skip_prefixes"].([]any); prefixesOk {
+		v.SkipPrefixes = nil
+		for _, p := range prefixes {
+			if s, sOk := p.(string); sOk && s != "" {
+				v.SkipPrefixes = append(v.SkipPrefixes, s)
+			}
+		}
+	}
+}
+
+// parseList splits a comma-separated value into trimmed, non-empty items.
+func parseList(value string) []string {
+	var items []string
+	for item := range strings.SplitSeq(value, ",") {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			items = append(items, trimmed)
+		}
+	}
+	return items
 }
 
 // convertNotificationsFromMap extracts notification settings from a map config.
@@ -241,6 +271,10 @@ func convertPackageManagerFromMap(pm *PackageManagerValues, mapConfig map[string
 // getExtendedValue returns a drift or stop_reminder value as a string.
 func (v *Values) getExtendedValue(key string) (string, bool, error) {
 	switch key {
+	case keyValidateEnabled:
+		return strconv.FormatBool(v.Validate.Enabled), true, nil
+	case keyValidateSkipPrefixes:
+		return strings.Join(v.Validate.SkipPrefixes, ","), true, nil
 	case keyDriftEnabled:
 		return strconv.FormatBool(v.Drift.Enabled), true, nil
 	case keyDriftMinEdits:
@@ -279,6 +313,11 @@ func (v *Values) getExtendedValue(key string) (string, bool, error) {
 // setExtendedField sets a drift or stop_reminder field from a string value.
 func (v *Values) setExtendedField(key, value string) (bool, error) {
 	switch key {
+	case keyValidateEnabled:
+		return true, setBoolField(&v.Validate.Enabled, value)
+	case keyValidateSkipPrefixes:
+		v.Validate.SkipPrefixes = parseList(value)
+		return true, nil
 	case keyDriftEnabled:
 		return true, setBoolField(&v.Drift.Enabled, value)
 	case keyDriftMinEdits:
@@ -319,6 +358,10 @@ func (v *Values) setExtendedField(key, value string) (bool, error) {
 // resetExtended resets drift or stop_reminder fields to their defaults.
 func (v *Values) resetExtended(key string, defaults *Values) bool {
 	switch key {
+	case keyValidateEnabled:
+		v.Validate.Enabled = defaults.Validate.Enabled
+	case keyValidateSkipPrefixes:
+		v.Validate.SkipPrefixes = defaults.Validate.SkipPrefixes
 	case keyDriftEnabled:
 		v.Drift.Enabled = defaults.Drift.Enabled
 	case keyDriftMinEdits:
