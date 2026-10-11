@@ -410,3 +410,27 @@ func TestUnskipCmd_Default(t *testing.T) {
 	cmd := newUnskipCmd()
 	require.NoError(t, cmd.RunE(cmd, nil))
 }
+
+// lossyStorage accepts every save but never persists it, the way a write lost
+// to a concurrent writer looks to the process that made it.
+type lossyStorage struct{}
+
+func (lossyStorage) Load(_ context.Context) (skipregistry.RegistryData, error) {
+	return make(skipregistry.RegistryData), nil
+}
+
+func (lossyStorage) Save(_ context.Context, _ skipregistry.RegistryData) error {
+	return nil
+}
+
+func TestAddSkip_FailsWhenEntryNotPersisted(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	registry := skipregistry.NewRegistry(lossyStorage{})
+	out, stdout := newSkipTestTerminal(t)
+
+	err := addSkip(context.Background(), out, registry, skipregistry.SkipTypeAll)
+
+	require.ErrorIs(t, err, errSkipNotPersisted)
+	assert.NotContains(t, stdout.String(), "will be skipped")
+}

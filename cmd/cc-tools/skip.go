@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,6 +15,16 @@ import (
 	"github.com/riddopic/cc-tools/internal/shared"
 	"github.com/riddopic/cc-tools/internal/skipregistry"
 )
+
+// errSkipNotPersisted reports a skip that was written but is missing when the
+// registry is read back, for example because a concurrent writer dropped it.
+var errSkipNotPersisted = errors.New("skip entry missing from registry after write")
+
+// reloader is implemented by registries that cache reads and can re-read
+// storage on demand.
+type reloader interface {
+	Reload(ctx context.Context) error
+}
 
 func newSkipCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -173,6 +185,10 @@ func addSkip(
 		return fmt.Errorf("add skip: %w", addErr)
 	}
 
+	if verifyErr := verifySkip(ctx, registry, skipregistry.DirectoryPath(dir), skipType); verifyErr != nil {
+		return verifyErr
+	}
+
 	switch skipType {
 	case skipregistry.SkipTypeLint:
 		_ = out.Success("✓ Linting will be skipped in %s", dir)
@@ -184,6 +200,34 @@ func addSkip(
 		_ = out.Success("✓ Advisory nudges will be silenced in %s", dir)
 	}
 
+	return nil
+}
+
+// verifySkip re-reads the registry from storage and confirms every type that
+// skipType expands to is recorded for dir, so a lost write fails the command
+// instead of printing success.
+func verifySkip(
+	ctx context.Context,
+	registry skipregistry.Registry,
+	dir skipregistry.DirectoryPath,
+	skipType skipregistry.SkipType,
+) error {
+	if r, ok := registry.(reloader); ok {
+		if err := r.Reload(ctx); err != nil {
+			return fmt.Errorf("verify skip: %w", err)
+		}
+	}
+
+	recorded, err := registry.GetSkipTypes(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("verify skip: %w", err)
+	}
+
+	for _, want := range skipregistry.ExpandSkipType(skipType) {
+		if !slices.Contains(recorded, want) {
+			return fmt.Errorf("%w: %s for %s", errSkipNotPersisted, want, dir)
+		}
+	}
 	return nil
 }
 
