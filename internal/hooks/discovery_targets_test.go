@@ -154,3 +154,81 @@ func TestDiscoverCommand_LintAliasesDoNotLeakIntoTest(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, cmd)
 }
+
+// TestDiscoverCommand_ScriptsDirSkipsDirectories covers projects that keep a
+// folder such as scripts/tests. Directories carry the executable bits, so the
+// mode alone cannot tell a runnable script from a folder.
+func TestDiscoverCommand_ScriptsDirSkipsDirectories(t *testing.T) {
+	t.Parallel()
+
+	const (
+		scriptMode = os.FileMode(0o755)
+		dirMode    = os.ModeDir | 0o755
+	)
+
+	tests := []struct {
+		name        string
+		cmdType     hooks.CommandType
+		entries     map[string]os.FileMode
+		wantCommand string // empty when nothing should be discovered
+	}{
+		{
+			name:        "tests directory is not a script",
+			cmdType:     hooks.CommandTypeTest,
+			entries:     map[string]os.FileMode{"/project/scripts/tests": dirMode},
+			wantCommand: "",
+		},
+		{
+			name:        "executable tests file is a script",
+			cmdType:     hooks.CommandTypeTest,
+			entries:     map[string]os.FileMode{"/project/scripts/tests": scriptMode},
+			wantCommand: "./scripts/tests",
+		},
+		{
+			name:    "probing continues past a directory to the next candidate",
+			cmdType: hooks.CommandTypeLint,
+			entries: map[string]os.FileMode{
+				"/project/scripts/lint":  dirMode,
+				"/project/scripts/check": scriptMode,
+			},
+			wantCommand: "./scripts/check",
+		},
+		{
+			name:    "directory falls through to language discovery",
+			cmdType: hooks.CommandTypeTest,
+			entries: map[string]os.FileMode{
+				"/project/scripts/tests": dirMode,
+				"/project/go.mod":        0o644,
+			},
+			wantCommand: "go",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			testDeps := hooks.CreateTestDependencies()
+			testDeps.MockFS.StatFunc = func(path string) (os.FileInfo, error) {
+				mode, ok := tt.entries[path]
+				if !ok {
+					return nil, os.ErrNotExist
+				}
+				return hooks.NewMockFileInfo(path, 0, mode, time.Time{}, mode.IsDir()), nil
+			}
+
+			discovery := hooks.NewCommandDiscovery("/project", 20, testDeps.Dependencies)
+			cmd, err := discovery.DiscoverCommand(context.Background(), tt.cmdType, "/project")
+
+			if tt.wantCommand == "" {
+				require.Error(t, err)
+				assert.Nil(t, cmd)
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, cmd)
+			assert.Equal(t, tt.wantCommand, cmd.Command)
+		})
+	}
+}
