@@ -29,6 +29,10 @@ const (
 // executable bit, so probing continues to the next candidate name.
 var errNotExecutable = errors.New("script is not executable")
 
+// errIsDirectory marks a scripts/ candidate that is a folder, such as a
+// scripts/tests test suite, so probing continues to the next candidate name.
+var errIsDirectory = errors.New("script is a directory")
+
 // targetNames returns the target, task, recipe, and script names probed for
 // cmdType, most specific first. The generic names are aliases projects commonly
 // use for a combined check. The two lists are kept disjoint so a single generic
@@ -291,6 +295,12 @@ func (cd *CommandDiscovery) checkScriptsDir(
 		info, err := cd.deps.FS.Stat(filepath.Join(dir, "scripts", candidate))
 		if err != nil {
 			return err
+		}
+		// Directories carry the executable bits, so rule them out first
+		if info.IsDir() {
+			cd.debugf("scripts/: %s is a directory, not a script", candidate)
+
+			return errIsDirectory
 		}
 		// Check if it's executable
 		if info.Mode()&0o111 == 0 {
