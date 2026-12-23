@@ -71,12 +71,9 @@ tasks:
   build:
     desc: Build the binary
     aliases: [q]
-    sources:
-      - "**/*.go"
-      - go.mod
-      - go.sum
-    generates:
-      - "{{.BINARY_PATH}}"
+    # No sources/generates: the binary embeds the git version, so a commit or
+    # tag must trigger a rebuild even when no Go file changed. The Go build
+    # cache keeps repeat builds fast.
     vars:
       VERSION:
         sh: git describe --tags --always --dirty 2>/dev/null || echo dev
