@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-23
+
+### Fixed
+
+- `cc-tools validate` no longer runs a directory as a script. A folder such as `scripts/tests` was picked as the test command, because directories carry the executable bits, and failed with `Permission denied`. Discovery now skips directories under `scripts/` and moves on to the next candidate name, then to language-specific commands
+
 ## [0.1.14] - 2026-10-11
 
 ### Added
@@ -352,7 +358,8 @@ Initial release of cc-tools, a CLI companion for Claude Code.
 - Mockery v3.5 mock generation for all interfaces
 - Architecture design docs and implementation plans
 
-[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/riddopic/cc-tools/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/riddopic/cc-tools/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/riddopic/cc-tools/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/riddopic/cc-tools/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/riddopic/cc-tools/compare/v0.1.11...v0.1.12
